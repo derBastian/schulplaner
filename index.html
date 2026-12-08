@@ -5895,8 +5895,8 @@ function mdlAusDatei(cid,rows){if(!rows||rows.length<2)return false;const h=rows
 // im Dropbox-App-Ordner Apps/Schulplaner. Zusammenführen je Eintrag (Drei-Wege-Vergleich mit dem
 // letzten gemeinsamen Stand). Das Passwort wird nie gespeichert, nur der daraus abgeleitete,
 // nicht auslesbare Schlüssel auf diesem Gerät.
-const DBX_KEY='__DBX_APP_KEY__';
-const WEB_URL='__WEB_URL__';
+const DBX_KEY="jtunykk215nrlkf";
+const WEB_URL="https://derbastian.github.io/schulplaner/";
 const SY_DATEI='/schulplaner.sync';
 const SY={an:false,busy:false,nochmal:false,timer:null,key:null,salt:null,tok:null,rev:'',st:'aus',msg:'',zeit:0,remote:null};
 
@@ -5953,7 +5953,7 @@ function dbxTest(){return /^(localhost|127\.0\.0\.1)$/.test(location.hostname)&&
 function dbxURL(){const t=dbxTest();return t?{auth:t+'/oauth2/authorize',api:t,content:t}:{auth:'https://www.dropbox.com/oauth2/authorize',api:'https://api.dropboxapi.com',content:'https://content.dropboxapi.com'}}
 function dbxAppKey(){return dbxTest()?'testkey':(/^__/.test(DBX_KEY)?'':DBX_KEY)}
 function syWebOK(){return /^https?:$/.test(location.protocol)&&!!window.crypto&&!!crypto.subtle}
-function syRedirect(){return location.origin+location.pathname}
+function syRedirect(){const p=location.origin+location.pathname.replace(/index\.html$/,'');return p}
 const b64u=u8=>btoa(String.fromCharCode(...u8)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 async function dbxVerbinden(){const v=b64u(crypto.getRandomValues(new Uint8Array(48))),st=b64u(crypto.getRandomValues(new Uint8Array(16)));
   const ch=b64u(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v))));sessionStorage.setItem('sp_pkce',JSON.stringify({v,st}));
