@@ -1151,7 +1151,7 @@ function susRenameDaten(cid,alt,neu){const c=cls(cid);let z=0;
  const ren=o=>{if(Array.isArray(o)){for(let i=0;i<o.length;i++){if(o[i]===alt){o[i]=neu;z++}else if(o[i]&&typeof o[i]==='object')ren(o[i])}return}
   if(!o||typeof o!=='object')return;Object.keys(o).forEach(k=>{if(k===alt){if(o[neu]===undefined){o[neu]=o[alt];z++}else if(Array.isArray(o[neu])&&Array.isArray(o[alt])){const s=new Set(o[neu].map(x=>JSON.stringify(x)));o[alt].forEach(x=>{if(!s.has(JSON.stringify(x)))o[neu].push(x)});z++}else if(o[neu]&&o[alt]&&typeof o[neu]==='object'&&typeof o[alt]==='object'){o[neu]=Object.assign({},o[neu],o[alt]);z++}delete o[alt];k=neu}const v=o[k];if((k==='name'||k==='n')&&v===alt){o[k]=neu;z++}else if(v&&typeof v==='object')ren(v)})};
  ren(c);Object.values(S.lessons||{}).forEach(L=>{if(L&&L.classId===cid)ren(L)});
- ['follow','sonderAbs','notizen'].forEach(f=>(S[f]||[]).forEach(x=>{if(x&&x.classId===cid)ren(x)}));
+ ['follow','sonderAbs','notizen'].forEach(f=>(S[f]||[]).forEach(x=>{if(x&&x.classId===cid)ren(x)}));(S.leih||[]).forEach(x=>{if(x&&x.cid===cid)ren(x)});
  const exIds=new Set((S.exams||[]).filter(e=>e.classId===cid).map(e=>e.id));Object.keys(S.chk||{}).forEach(k=>{if(exIds.has(k)||k.includes(cid))ren(S.chk[k])});
  {const p=selbstPre(c);if(S.selbst&&S.selbst[p+alt]){S.selbst[p+neu]=S.selbst[p+alt];delete S.selbst[p+alt];z++}}
  const f=fotoVon(cid,alt);if(f){fotoSet(cid,neu,f);fotoSet(cid,alt,null);z++}
@@ -4116,7 +4116,7 @@ function rClasses(){
  sortedClasses().forEach(c=>{const op=(window._oc||[]).includes(c.id);h+=`<details class="card" style="border-left:5px solid ${c.color};padding:0" ${op?'open':''} ontoggle="window._oc=(window._oc||[]).filter(x=>x!=='${c.id}');if(this.open)window._oc.push('${c.id}');const m=this.querySelector('summary span:last-child');if(m)m.textContent=this.open?'▾ zuklappen':'▸ aufklappen'">
   <summary style="padding:16px 18px;cursor:pointer;display:flex;align-items:center;gap:12px;list-style:none"><span style="font-size:20px;font-weight:800;color:${c.color}">${esc(cname(c))}</span><span class="mut" style="font-size:14px">${susAnz(c)} SuS${c.akte&&c.akte.kl?' · KL: '+esc(c.akte.kl):''} · ${(c.pool||[]).length} Ideen im Themenspeicher${c.memo?' · 📌 Notizen':''}${c.safety?' · Belehrung '+fmt(c.safety):''}</span><span style="flex:1"></span><span class="mut" style="font-size:14px">${op?'▾ zuklappen':'▸ aufklappen'}</span></summary>
   <div style="padding:0 18px 18px">
-  <div class="row"><input value="${esc(c.subject||'')}" style="width:70px" onchange="cls('${c.id}').subject=this.value;save()"><input value="${esc(c.name)}" style="width:100px" onchange="cls('${c.id}').name=this.value;save()">
+  <div class="row"><input value="${esc(c.subject||'')}" style="width:70px" onchange="cls('${c.id}').subject=this.value;save()"><input value="${esc(c.name)}" style="width:100px" onchange="klName('${c.id}',this.value)">
   <input type="color" value="${c.color}" onchange="cls('${c.id}').color=this.value;save();render()">
   <span style="flex:1"></span><button class="b d" onclick="delClass('${c.id}')">Löschen</button></div>
   <label class="l">Schülerinnen und Schüler (für 👤 Nachhalten – ein Name pro Zeile oder mit Komma)</label><div class="row"><textarea style="flex:1;min-height:60px" onchange="nhSetStudents('${c.id}',this.value)">${esc((c.students||[]).join(', '))}</textarea><button class="b" onclick="openNH('${c.id}')">👤 Nachhalten (${nhOffen(c.id).length})</button></div>
@@ -5901,15 +5901,21 @@ const SY_DATEI='/schulplaner.sync';
 const SY={an:false,busy:false,nochmal:false,timer:null,key:null,salt:null,tok:null,rev:'',st:'aus',msg:'',zeit:0,remote:null};
 
 // ---------- eigene IndexedDB (eine Verbindung, Schreiben der Reihe nach) ----------
-let _dDB=null;
-function dDB(){return _dDB||(_dDB=new Promise((ok,no)=>{const q=indexedDB.open('schulplaner_mathe_daten',1);q.onupgradeneeded=()=>q.result.createObjectStore('kv');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)}))}
-async function dGet(k){try{const db=await dDB();return await new Promise(r=>{const q=db.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>r(q.result);q.onerror=()=>r(undefined)})}catch(e){return undefined}}
+// Blockiert ein anderes (altes) Fenster die Datenbank, wartet der Planer nicht endlos: nach 5 s Fehler, beim nächsten Zugriff neuer Versuch.
+// Eigene Verbindung wird freigegeben, sobald ein anderes Fenster die Datenbank umbauen will.
+let _dDB=null,_dOK=false;
+function dDB(){return _dDB||(_dDB=new Promise((ok,no)=>{let fertig=false;const zeit=setTimeout(()=>{if(!fertig){fertig=true;_dDB=null;no(new Error('Gerätespeicher blockiert'))}},5000);
+  const q=indexedDB.open('schulplaner_mathe_daten',1);q.onupgradeneeded=()=>q.result.createObjectStore('kv');
+  q.onsuccess=()=>{const db=q.result;db.onversionchange=()=>{db.close();_dDB=null};db.onclose=()=>{_dDB=null};if(fertig){db.close();return}fertig=true;clearTimeout(zeit);ok(db)};
+  q.onerror=()=>{if(!fertig){fertig=true;clearTimeout(zeit);_dDB=null;no(q.error)}}}))}
+async function dGetStreng(k){const db=await dDB();return await new Promise((r,no)=>{const q=db.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>r(q.result);q.onerror=()=>no(q.error)})}
+async function dGet(k){try{return await dGetStreng(k)}catch(e){return undefined}}
 async function dSet(k,v){const db=await dDB();return new Promise((ok,no)=>{const t=db.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=()=>ok();t.onerror=()=>no(t.error);t.onabort=()=>no(t.error)})}
 async function dDel(k){try{const db=await dDB();await new Promise(ok=>{const t=db.transaction('kv','readwrite');t.objectStore('kv').delete(k);t.oncomplete=ok;t.onerror=ok})}catch(e){}}
 
 let _lokT=null,_lokLauf=Promise.resolve();
 function speichernLokal(){const j=JSON.stringify(S);let ls=true;try{localStorage.setItem(KEY,j)}catch(e){ls=false}
-  _lokLauf=_lokLauf.then(()=>dSet('S',j)).catch(()=>{if(!ls)alert('Speichern im Browser nicht möglich. Bitte sofort ein Backup herunterladen.')});
+  _lokLauf=_lokLauf.then(()=>{if(_dOK)return dSet('S',j);if(!ls)throw 0}).catch(()=>{if(!ls)alert('Speichern im Browser nicht möglich. Bitte sofort ein Backup herunterladen.')});
   try{SY.bc&&SY.bc.postMessage(S.stand||'')}catch(e){}return _lokLauf}
 function syAnwenden(o,still){S=Object.assign(blank(),o);index();const ae=document.activeElement;
   if(!(still&&ae&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)))render();else window._syRender=true}
@@ -5935,6 +5941,20 @@ function syMerge(base,l,r){const lNeu=String(l.stand||'')>=String(r.stand||'');c
   if(Array.isArray(M.renLog)&&M.renLog.length>300)M.renLog=M.renLog.slice(-300);return M}
 // Umbenennungen von anderen Geräten nachziehen (Daten, die noch unter dem alten Namen hängen)
 function syRenNachziehen(liste){let z=0;(liste||[]).forEach(x=>{if(cls(x.cid))z+=susRenameDaten(x.cid,x.alt,x.neu)});return z}
+// Vor dem Zusammenführen: neue Umbenennungen beider Seiten auf alle drei Stände anwenden (eigener, fremder, letzter gemeinsamer).
+// So landen Einträge, die ein Gerät ohne Verbindung noch unter dem alten Namen gemacht hat, sauber beim neuen Namen und gehen nicht verloren.
+function syRenAngleichen(base,L,R){const bI=new Set(((base||{}).renLog||[]).map(x=>x.id)),neu=[],seen=new Set();
+  [...(L.renLog||[]),...(R.renLog||[])].forEach(x=>{if(x&&x.id&&!bI.has(x.id)&&!seen.has(x.id)){seen.add(x.id);neu.push(x)}});if(!neu.length)return 0;
+  neu.sort((a,b)=>(a.t||0)-(b.t||0));let z=0;
+  const auf=o=>{if(!o||!Array.isArray(o.classes))return;const hat=new Set((o.renLog||[]).map(x=>x.id)),halt=S;S=o;
+    try{neu.forEach(x=>{if(!hat.has(x.id)&&cls(x.cid))z+=susRenameDaten(x.cid,x.alt,x.neu)})}finally{S=halt}};
+  auf(L);auf(R);auf(base);return z}
+
+// ---------- Klasse umbenennen (Stufe 6): Selbsteinschätzungen hängen am Klassennamen und ziehen mit um ----------
+function klName(cid,v){const c=cls(cid);if(!c)return;const neu=String(v||'').trim();if(!neu||neu===c.name){render();return}
+  merk('Klasse '+(c.name||'')+' → '+neu);const pa=selbstPre(c);c.name=neu;const pn=selbstPre(c);
+  if(S.selbst&&pa!==pn)Object.keys(S.selbst).forEach(k=>{if(k.startsWith(pa)){const z=pn+k.slice(pa.length);if(S.selbst[z]===undefined)S.selbst[z]=S.selbst[k];delete S.selbst[k]}});
+  save();render()}
 
 // ---------- Verschlüsselung ----------
 async function syKeyAus(pw,salt){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveKey']);
@@ -5943,7 +5963,7 @@ const syGz=async(u8,an)=>new Uint8Array(await new Response(new Blob([u8]).stream
 async function syVerpacken(obj){let data=new TextEncoder().encode(JSON.stringify(obj)),gz=0;if(window.CompressionStream){data=await syGz(data,true);gz=1}
   const iv=crypto.getRandomValues(new Uint8Array(12)),head=new Uint8Array(33);head.set([83,80,83,49]);head[4]=gz;head.set(SY.salt,5);head.set(iv,21);
   const ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:head},SY.key,data));const out=new Uint8Array(33+ct.length);out.set(head);out.set(ct,33);return out}
-function sySalz(buf){const u=new Uint8Array(buf);if(u.length<50||String.fromCharCode(u[0],u[1],u[2],u[3])!=='SPS1')throw new Error('Die Datei in Dropbox ist keine Abgleich-Datei des Schulplaners.');return u.slice(5,21)}
+function sySalz(buf){const u=new Uint8Array(buf);if(u.length<50||String.fromCharCode(u[0],u[1],u[2],u[3])!=='SPS1')throw new Error('Die Abgleich-Datei in Dropbox ist beschädigt. Lösche in Dropbox die Datei Apps/Schulplaner/schulplaner.sync. Der Planer legt sie danach aus den Daten dieses Geräts neu an.');return u.slice(5,21)}
 async function syEntpacken(buf,key){const u=new Uint8Array(buf);sySalz(u);const head=u.slice(0,33);let pt;
   try{pt=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:u.slice(21,33),additionalData:head},key,u.slice(33)))}catch(e){const x=new Error('Das Abgleich-Passwort passt nicht.');x.pw=true;throw x}
   if(u[4]===1)pt=await syGz(pt,false);return JSON.parse(new TextDecoder().decode(pt))}
@@ -5989,10 +6009,10 @@ function syStatus(st,msg){SY.st=st;SY.msg=msg||'';const el=document.getElementBy
 function syncBald(ms){if(!SY.an)return;clearTimeout(SY.timer);SY.timer=setTimeout(()=>syncJetzt(),ms==null?8000:ms)}
 async function syncJetzt(){if(!SY.an||!SY.key)return;if(SY.busy){SY.nochmal=true;return}if(!navigator.onLine){syStatus('offline');return}
   SY.busy=true;syStatus('laeuft');
-  try{for(let v=0;v<4;v++){const L=syKopie(),base=await dGet('syBase'),meta=await dbxMeta();let M=L,R=null,rev=meta?meta.rev:'';
-      if(meta&&meta.rev!==SY.rev){const dl=await dbxLaden();if(!dl)continue;rev=dl.rev;R=await syEntpacken(dl.buf,SY.key);M=syMerge(base,L,R)}
+  try{for(let v=0;v<4;v++){const L0=syKopie(),L=syKopie(),base=await dGet('syBase'),meta=await dbxMeta();let M=L,R=null,rev=meta?meta.rev:'';
+      if(meta&&meta.rev!==SY.rev){const dl=await dbxLaden();if(!dl)continue;rev=dl.rev;R=await syEntpacken(dl.buf,SY.key);syRenAngleichen(base,L,R);M=syMerge(base,L,R)}
       else if(meta&&base&&deq(base,L))break;
-      if(!deq(M,L)){if(S.stand!==L.stand)continue;const bIds=new Set(((base||{}).renLog||[]).map(x=>x.id));const N=JSON.parse(JSON.stringify(M));N.lastBackup=S.lastBackup;syAnwenden(N,true);const z=syRenNachziehen((S.renLog||[]).filter(x=>!bIds.has(x.id)));M=syKopie();speichernLokal();flash('☁️ Änderungen von einem anderen Gerät übernommen')}
+      if(!deq(M,L0)){if(S.stand!==L0.stand)continue;const N=JSON.parse(JSON.stringify(M));N.lastBackup=S.lastBackup;syAnwenden(N,true);M=syKopie();speichernLokal();flash('☁️ Änderungen von einem anderen Gerät übernommen')}
       if(!R||!deq(M,R)){try{rev=await dbxHoch(await syVerpacken(M),meta?rev:null)}catch(e){if(e.konflikt){SY.rev='';continue}throw e}}
       await dSet('syBase',M);SY.rev=rev;await dSet('syRev',rev);break}
     SY.zeit=Date.now();await dSet('syZeit',SY.zeit);syStatus('ok')}
@@ -6008,6 +6028,7 @@ async function syPasswortDlg(){let meta=null,dl=null;try{meta=await dbxMeta();if
     <label class="l">Passwort</label><input id="sypw" type="password" autocomplete="new-password" style="width:100%">
     ${neu?`<label class="l" style="margin-top:8px">Noch einmal</label><input id="sypw2" type="password" autocomplete="new-password" style="width:100%">`:''}
     ${!neu&&hatDaten?`<div class="syfrage"><b>Auf diesem Gerät sind schon Daten.</b><label><input type="radio" name="syw" value="cloud" checked> Stand aus Dropbox übernehmen (empfohlen). Der jetzige Stand dieses Geräts wird vorher als Backup heruntergeladen.</label><label><input type="radio" name="syw" value="beide"> beide Stände zusammenführen</label></div>`:''}
+    ${neu?'':`<details class="mut" style="margin-top:8px;font-size:13px"><summary style="cursor:pointer">Passwort vergessen?</summary>Die Kopie in Dropbox ist ohne Passwort nicht lesbar, die Daten auf deinen Geräten bleiben aber erhalten. So fängst du neu an: 1. Auf allen anderen Geräten unter Daten „Auf diesem Gerät beenden“. 2. In Dropbox die Datei Apps/Schulplaner/schulplaner.sync löschen. 3. Hier neu verbinden und ein neues Passwort festlegen. Die Daten dieses Geräts werden die neue Kopie. 4. Die anderen Geräte mit dem neuen Passwort wieder verbinden.</details>`}
     <div id="syfehl" class="mdlfehler" style="display:none"></div>
     <div class="row" style="margin-top:14px;justify-content:flex-end;gap:8px"><button class="b" id="syab">Abbrechen</button><button class="b p" id="syok">${neu?'Festlegen und abgleichen':'Entsperren und abgleichen'}</button></div>`;
   const fehl=t=>{const f=d.querySelector('#syfehl');f.textContent='⚠️ '+t;f.style.display=''};
@@ -6049,7 +6070,9 @@ function speicherInfo(){const m=M();if(!m||view!=='data'||!navigator.storage||!n
 
 // ---------- Start ----------
 (async()=>{try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
-  try{const j=await dGet('S');if(j){const o=JSON.parse(j);if(String(o.stand||'')>String(S.stand||''))syAnwenden(o)}else if(S.stand)speichernLokal()}catch(e){}
+  // Erst lesen, dann schreiben: Ist der Gerätespeicher nicht erreichbar, wird er in dieser Sitzung nicht überschrieben (er könnte neuere Daten haben).
+  let lesbar=false;for(let i=0;i<3&&!lesbar;i++){try{const j=await dGetStreng('S');lesbar=true;_dOK=true;if(j){const o=JSON.parse(j);if(String(o.stand||'')>String(S.stand||''))syAnwenden(o);else if(String(o.stand||'')<String(S.stand||''))speichernLokal()}else if(S.stand)speichernLokal()}catch(e){if(i<2)await new Promise(r=>setTimeout(r,1500))}}
+  if(!lesbar){SY.speicherFehler=true;try{flash('⚠ Der Gerätespeicher antwortet nicht. Bitte andere Planer-Fenster schließen und neu laden.')}catch(e){}return}
   try{SY.bc=new BroadcastChannel('schulplaner_mathe');SY.bc.onmessage=async()=>{const j=await dGet('S');if(j){const o=JSON.parse(j);if(String(o.stand||'')>String(S.stand||'')){syAnwenden(o,true);flash('↻ Änderungen aus einem anderen Fenster übernommen')}}}}catch(e){}
   const sv=document.getElementById('sv');if(sv&&!document.getElementById('sysync')){const s=document.createElement('button');s.id='sysync';s.className='sysync';s.style.display='none';s.onclick=()=>{view='data';render()};sv.after(s)}
   if(syWebOK()&&!/^file/.test(location.protocol)){
